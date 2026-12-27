@@ -1,0 +1,235 @@
+//// android/net/Uri.java
+package android.net;
+public class Uri { private final String s; private Uri(String s) { this.s = s; } public static Uri parse(String s) { return new Uri(s); } public static Uri fromParts(String a, String b, String c) { return new Uri(a + ":" + b); } public String toString() { return s; } }
+//// android/content/ContentUris.java
+package android.content;
+public class ContentUris { public static android.net.Uri withAppendedId(android.net.Uri u, long id) { return android.net.Uri.parse(u + "/" + id); } }
+//// android/content/Intent.java
+package android.content;
+import java.util.*;
+public class Intent { private String action; private final Set<String> categories = new TreeSet<>(); private final Map<String, Object> extras = new HashMap<>(); public android.net.Uri data; public String target = ""; public Intent() { } public Intent(String a) { action = a; } public Intent(String a, android.net.Uri u) { action = a; data = u; } public Intent(Context c, Class<?> k) { target = k.getSimpleName(); }
+    public String getAction() { return action; } public Intent setAction(String a) { action = a; return this; } public Intent addCategory(String c) { categories.add(c); return this; } public boolean hasCategory(String c) { return categories.contains(c); } public Intent addFlags(int f) { return this; } public Intent setFlags(int f) { return this; } public Intent putExtra(String k, boolean v) { extras.put(k, v); return this; } public boolean getBooleanExtra(String k, boolean d) { return extras.containsKey(k) ? (Boolean) extras.get(k) : d; } public Intent put(String k, Object v) { extras.put(k, v); return this; } @SuppressWarnings("unchecked") public <T extends android.os.Parcelable> T getParcelableExtra(String k) { return (T) extras.get(k); } public String toString() { return (target + " " + (action == null ? "" : action) + (data == null ? "" : " " + data)).trim(); } }
+//// android/os/Parcelable.java
+package android.os;
+public interface Parcelable { }
+//// android/content/BroadcastReceiver.java
+package android.content;
+public abstract class BroadcastReceiver { public abstract void onReceive(Context c, Intent i); }
+//// android/content/IntentFilter.java
+package android.content;
+public class IntentFilter { public final String action; public IntentFilter(String a) { action = a; } }
+//// android/content/Context.java
+package android.content;
+import android.content.res.*; import java.util.*; import sim.*;
+public abstract class Context { private static final Resources res = new Resources();
+    public Resources getResources() { return res; } public final int getColor(int id) { return res.color(id); } public final String getString(int id) { return res.string(id); } public final String getString(int id, Object... a) { return String.format(res.string(id), a); }
+    public String getPackageName() { return "in.dainwi.hum"; } @SuppressWarnings("unchecked") public final <T> T getSystemService(Class<T> c) { return (T) World.service(c); } public Context getApplicationContext() { return World.app; } public ContentResolver getContentResolver() { return World.resolver; }
+    public void startActivity(Intent i) { Sim.log.add("starts " + i); } public android.content.ComponentName startForegroundService(Intent i) { World.startService(i, true); return null; } public android.content.ComponentName startService(Intent i) { World.startService(i, false); return null; } public boolean stopService(Intent i) { World.stopService(); return true; }
+    public Intent registerReceiver(BroadcastReceiver r, IntentFilter f) { World.receivers.put(r, f.action); return null; } public void unregisterReceiver(BroadcastReceiver r) { if (World.receivers.remove(r) == null) throw new IllegalArgumentException("Receiver not registered"); }
+    public int checkSelfPermission(String p) { return World.mayRead ? 0 : -1; }
+    public SharedPreferences getSharedPreferences(String file, int m) { final Map<String, Object> s = World.saved.computeIfAbsent(file, k -> new HashMap<>()); return new SharedPreferences() { @SuppressWarnings("unchecked") private <T> T get(String k, T d) { return s.containsKey(k) ? (T) s.get(k) : d; }
+        public String getString(String k, String d) { return get(k, d); } public Set<String> getStringSet(String k, Set<String> d) { return get(k, d); } public boolean getBoolean(String k, boolean d) { return get(k, d); } public int getInt(String k, int d) { return get(k, d); } public boolean contains(String k) { return s.containsKey(k); }
+        public Editor edit() { final Map<String, Object> next = new HashMap<>(); return new Editor() { public Editor putString(String k, String v) { next.put(k, v); return this; } public Editor putStringSet(String k, Set<String> v) { next.put(k, new HashSet<>(v)); return this; } public Editor putBoolean(String k, boolean v) { next.put(k, v); return this; } public Editor putInt(String k, int v) { next.put(k, v); return this; } public Editor remove(String k) { s.remove(k); return this; } public void apply() { World.writes++; s.putAll(next); for (Map.Entry<String, Object> e : s.entrySet()) World.written += String.valueOf(e.getValue()).getBytes(java.nio.charset.StandardCharsets.UTF_8).length; } }; } }; } }
+//// android/content/ContentResolver.java
+package android.content;
+import java.util.*; import sim.World;
+public class ContentResolver { public android.database.Cursor query(android.net.Uri u, String[] cols, String where, String[] args, String order) { World.reads++; java.util.concurrent.CountDownLatch wait = World.slow; if (wait != null) try { wait.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } if (!World.mayRead) return new sim.Found(new ArrayList<>(), cols); if (World.noDatabase) return null; List<World.File> l = new ArrayList<>(); for (World.File f : World.files) if (where == null ? f == World.file(u) : f.duration >= 30_000) l.add(f); return new sim.Found(l, cols); }
+    public android.graphics.Bitmap loadThumbnail(android.net.Uri u, android.util.Size s, android.os.CancellationSignal c) throws java.io.IOException { throw new java.io.IOException("No cover"); }
+    /** Android lets an app rename a file that isn't its own only after the user said yes, keeps two files apart with a number, and reads the file again. */
+    public final int update(android.net.Uri u, ContentValues v, String where, String[] args) { World.File f = World.file(u); if (f == null) return 0; if (!World.allowed.contains(f.id)) throw new SecurityException("in.dainwi.hum has no access to " + u); if (World.refusesNames) throw new IllegalArgumentException("Primary directory not allowed"); if (!v.m.keySet().equals(Collections.singleton("_display_name"))) throw new IllegalArgumentException("Android ignores " + v.m.keySet());
+        String want = (String) v.m.get("_display_name"); if (want.startsWith(".") || want.matches(".*[\\\\/:*?\"<>|].*")) throw new IllegalArgumentException("Android would change this name: " + want); int dot = want.lastIndexOf('.'); String base = want.substring(0, dot), type = want.substring(dot), now = want; for (int i = 1; taken(f, now); i++) now = base + " (" + i + ")" + type;
+        if (!f.tagged) f.title = now.substring(0, now.length() - type.length()); f.file = now; World.changedLater(); return 1; }
+    private static boolean taken(World.File me, String name) { for (World.File f : World.files) if (f != me && f.folder.equals(me.folder) && f.file.equals(name)) return true; return false; }
+    public final void registerContentObserver(android.net.Uri u, boolean d, android.database.ContentObserver o) { World.observers.add(o); } }
+//// android/os/CancellationSignal.java
+package android.os;
+public class CancellationSignal { }
+//// android/database/ContentObserver.java
+package android.database;
+public abstract class ContentObserver { public ContentObserver(android.os.Handler h) { } public void onChange(boolean self) { } }
+//// android/database/Cursor.java
+package android.database;
+public interface Cursor extends java.io.Closeable { boolean moveToNext(); int getCount(); void close(); String getString(int i); int getInt(int i); long getLong(int i); }
+//// sim/Found.java
+package sim;
+import java.util.*;
+public class Found implements android.database.Cursor { private final List<World.File> l; private final String[] cols; private int at = -1; public Found(List<World.File> l, String[] cols) { this.l = l; this.cols = cols; } public boolean moveToNext() { return ++at < l.size(); } public int getCount() { return l.size(); } public void close() { }
+    private Object value(int i) { World.File f = l.get(at); switch (cols[i]) { case "_id": return f.id; case "title": return f.title; case "artist": return f.artist; case "album": return f.album; case "album_id": return (long) f.album.hashCode(); case "track": return f.track; case "duration": return f.duration; case "date_added": return f.added; case "relative_path": return f.folder; case "_display_name": return f.file; default: throw new IllegalArgumentException(cols[i]); } }
+    public String getString(int i) { Object v = value(i); return v == null ? null : v.toString(); } public int getInt(int i) { return ((Number) value(i)).intValue(); } public long getLong(int i) { return ((Number) value(i)).longValue(); } }
+//// android/os/Build.java
+package android.os;
+public class Build { public static class VERSION { public static final int SDK_INT = sim.World.sdk; } }
+//// android/provider/MediaStore.java
+package android.provider;
+public final class MediaStore { public static final class Audio { public static final class Media { public static final android.net.Uri EXTERNAL_CONTENT_URI = android.net.Uri.parse("content://media/external/audio/media"); public static android.net.Uri getContentUri(String v) { return EXTERNAL_CONTENT_URI; } } }
+    private static android.app.PendingIntent ask(String what, java.util.Collection<android.net.Uri> files) { if (files.size() != 1) throw new IllegalArgumentException("one file at a time"); sim.World.File f = sim.World.file(files.iterator().next()); if (f == null) throw new IllegalArgumentException("no such file"); return android.app.PendingIntent.question(new android.content.IntentSender(what, f)); }
+    public static android.app.PendingIntent createDeleteRequest(android.content.ContentResolver r, java.util.Collection<android.net.Uri> files) { return ask("delete", files); } public static android.app.PendingIntent createWriteRequest(android.content.ContentResolver r, java.util.Collection<android.net.Uri> files) { return ask("change", files); } }
+//// android/util/Size.java
+package android.util;
+public final class Size { public Size(int w, int h) { } }
+//// android/graphics/Bitmap.java
+package android.graphics;
+public final class Bitmap { public enum Config { ALPHA_8, RGB_565, ARGB_8888 } public static Bitmap createBitmap(int w, int h, Config c) { return new Bitmap(new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)); } public int getPixel(int x, int y) { return image.getRGB(x, y); } public final java.awt.image.BufferedImage image; public Bitmap(java.awt.image.BufferedImage i) { image = i; } public int getWidth() { return image.getWidth(); } public int getHeight() { return image.getHeight(); } }
+//// android/graphics/Canvas.java
+package android.graphics;
+import java.awt.*;
+public class Canvas { private final Graphics2D g; private final Bitmap b; public Canvas(Bitmap b) { this.b = b; g = b.image.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE); }
+    public void drawColor(int c) { g.setColor(new Color(c, true)); g.fillRect(0, 0, b.getWidth(), b.getHeight()); } public void rotate(float d, float x, float y) { g.rotate(Math.toRadians(d), x, y); }
+    public void drawPath(Path p, Paint q) { if (q.style != Paint.Style.STROKE) throw new IllegalArgumentException("only lines"); g.setColor(new Color(q.color, true)); g.setStroke(new BasicStroke(q.width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND)); g.draw(p.shape); } }
+//// android/graphics/Paint.java
+package android.graphics;
+public class Paint { public enum Style { FILL, STROKE, FILL_AND_STROKE } int color = 0xff000000; float width; Style style = Style.FILL; public Paint(int flags) { } public void setColor(int c) { color = c; } public void setStrokeWidth(float w) { width = w; } public void setStyle(Style s) { style = s; } }
+//// android/graphics/Path.java
+package android.graphics;
+public class Path { final java.awt.geom.Path2D.Float shape = new java.awt.geom.Path2D.Float(); public void moveTo(float x, float y) { shape.moveTo(x, y); } public void lineTo(float x, float y) { shape.lineTo(x, y); } public void rewind() { shape.reset(); } }
+//// android/content/ContentValues.java
+package android.content;
+public final class ContentValues { public final java.util.Map<String, Object> m = new java.util.HashMap<>(); public void put(String k, String v) { m.put(k, v); } }
+//// android/content/IntentSender.java
+package android.content;
+public class IntentSender { public final String what; public final sim.World.File file; public IntentSender(String w, sim.World.File f) { what = w; file = f; } public static class SendIntentException extends Exception { } }
+//// android/graphics/BitmapFactory.java
+package android.graphics;
+public class BitmapFactory { public static class Options { public boolean inJustDecodeBounds; public int inSampleSize, outWidth, outHeight; }
+    public static Bitmap decodeByteArray(byte[] b, int o, int n, Options p) { try { java.awt.image.BufferedImage i = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(b)); if (i == null) return null; if (p.inJustDecodeBounds) { p.outWidth = i.getWidth(); p.outHeight = i.getHeight(); return null; } return new Bitmap(i); } catch (java.io.IOException e) { return null; } } }
+//// android/media/MediaMetadataRetriever.java
+package android.media;
+public class MediaMetadataRetriever { private byte[] art; public void setDataSource(android.content.Context c, android.net.Uri u) { sim.World.File f = sim.World.file(u); if (f == null || f.broken) throw new IllegalArgumentException("unreadable"); art = f.cover; } public byte[] getEmbeddedPicture() { return art; } public void release() throws java.io.IOException { } }
+//// android/widget/ImageView.java
+package android.widget;
+import android.content.res.*; import java.awt.*;
+public class ImageView extends android.view.View { public enum ScaleType { CENTER, CENTER_CROP, FIT_CENTER } private android.graphics.drawable.Drawable d; private android.graphics.Bitmap b; private ColorStateList tint; private ScaleType type = ScaleType.FIT_CENTER; public int resource;
+    public ImageView(android.content.Context c) { super(c); } public void setImageResource(int id) { resource = id; d = id == 0 ? null : getResources().drawable(id); b = null; } public void setImageBitmap(android.graphics.Bitmap x) { b = x; d = null; } public void setImageTintList(ColorStateList t) { tint = t; } public void setScaleType(ScaleType t) { type = t; } public String picture() { return d == null ? null : ((Resources.Vector) d).name; } public int tintNow() { return tint.at(isPressed(), isFocused(), isSelected()); } public boolean hasBitmap() { return b != null; } public android.graphics.Bitmap bitmap() { return b; }
+    @Override protected void onMeasure(int w, int h) { float k = sim.Sim.density; int iw = d == null ? 0 : (int) (((Resources.Vector) d).dpW * k), ih = d == null ? 0 : (int) (((Resources.Vector) d).dpH * k); setMeasuredDimension(resolveSize(iw + getPaddingLeft() + getPaddingRight(), w), resolveSize(ih + getPaddingTop() + getPaddingBottom(), h)); }
+    @Override protected void paintContent(Graphics2D g, float a) { if (b != null) { double k = Math.max(getWidth() / (double) b.getWidth(), getHeight() / (double) b.getHeight()); int w = (int) (b.getWidth() * k), h = (int) (b.getHeight() * k); g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, a)); g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC); g.drawImage(b.image, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null); return; }
+        if (d == null) return; Resources.Vector v = (Resources.Vector) d; if (tint != null) { v.tinted = true; v.tint = tintNow(); } int w = (int) (v.dpW * sim.Sim.density), h = (int) (v.dpH * sim.Sim.density); g.translate((getWidth() - w) / 2, (getHeight() - h) / 2); v.paint(g, w, h, a); } }
+//// android/widget/SeekBar.java
+package android.widget;
+import android.content.res.ColorStateList; import java.awt.*;
+public class SeekBar extends android.view.View { public interface OnSeekBarChangeListener { void onProgressChanged(SeekBar b, int p, boolean user); void onStartTrackingTouch(SeekBar b); void onStopTrackingTouch(SeekBar b); }
+    private int max = 100, progress; private OnSeekBarChangeListener l; private int on = 0xff00aa00, off = 0xffcccccc; private boolean dragging; private float downX; public SeekBar(android.content.Context c) { super(c); } public void setMax(int m) { max = m; progress = Math.min(progress, m); } public void setProgress(int p) { progress = Math.max(0, Math.min(p, max)); if (l != null) l.onProgressChanged(this, progress, false); } public int getProgress() { return progress; } public int getMax() { return max; } /** What a screen reader or a keyboard does: a change by the user, without touch. */ public void nudge(int p) { progress = p; if (l != null) l.onProgressChanged(this, progress, true); } public void setOnSeekBarChangeListener(OnSeekBarChangeListener x) { l = x; }
+    public void setProgressTintList(ColorStateList c) { on = c.at(false, false, false); } public void setProgressBackgroundTintList(ColorStateList c) { off = c.at(false, false, false); } public void setThumbTintList(ColorStateList c) { } public void setSplitTrack(boolean b) { }
+    @Override protected void onMeasure(int w, int h) { setMeasuredDimension(resolveSize(0, w), resolveSize((int) (18 * sim.Sim.density) + getPaddingTop() + getPaddingBottom(), h)); }
+    @Override public boolean onTouchEvent(android.view.MotionEvent e) { if (!isEnabled()) return false; int a = e.getActionMasked(); if (a == 0) { dragging = true; downX = e.getX(); if (l != null) l.onStartTrackingTouch(this); } if (dragging && (a == 0 || a == 2)) { if (a == 2 && Math.abs(e.getX() - downX) > 24 && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true); float room = getWidth() - getPaddingLeft() - getPaddingRight(); progress = (int) (Math.max(0, Math.min(1, (e.getX() - getPaddingLeft()) / room)) * max); if (l != null) l.onProgressChanged(this, progress, true); } if (dragging && (a == 1 || a == 3)) { dragging = false; if (l != null) l.onStopTrackingTouch(this); } return true; }
+    @Override protected void paintContent(Graphics2D g, float a) { float k = sim.Sim.density, x0 = getPaddingLeft(), x1 = getWidth() - getPaddingRight(), y = getHeight() / 2f, x = x0 + (x1 - x0) * progress / Math.max(1, max); g.setStroke(new BasicStroke(2 * k)); g.setColor(new Color(off >> 16 & 255, off >> 8 & 255, off & 255, 77)); g.draw(new java.awt.geom.Line2D.Float(x0, y, x1, y)); g.setColor(new Color(on & 0xffffff)); g.draw(new java.awt.geom.Line2D.Float(x0, y, x, y)); float r = (dragging ? 9 : 6) * k; g.fill(new java.awt.geom.Ellipse2D.Float(x - r, y - r, 2 * r, 2 * r)); } }
+//// android/media/AudioAttributes.java
+package android.media;
+public final class AudioAttributes { public static class Builder { public Builder setUsage(int u) { return this; } public Builder setContentType(int t) { return this; } public AudioAttributes build() { return new AudioAttributes(); } } }
+//// android/media/AudioFocusRequest.java
+package android.media;
+public final class AudioFocusRequest { public AudioManager.OnAudioFocusChangeListener listener; public static final class Builder { private final AudioFocusRequest r = new AudioFocusRequest(); public Builder(int g) { } public Builder setAudioAttributes(AudioAttributes a) { return this; } public Builder setOnAudioFocusChangeListener(AudioManager.OnAudioFocusChangeListener l, android.os.Handler h) { r.listener = l; return this; } public AudioFocusRequest build() { return r; } } }
+//// android/media/AudioManager.java
+package android.media;
+import sim.World;
+public class AudioManager { public interface OnAudioFocusChangeListener { void onAudioFocusChange(int c); } public int requestAudioFocus(AudioFocusRequest r) { if (!World.activeOnTop && !World.foreground) throw new IllegalStateException("Android 15 refuses this: not on top and no foreground service"); if (World.inCall) return 0; World.focus = r.listener; return 1; } public int abandonAudioFocusRequest(AudioFocusRequest r) { World.focus = null; return 1; } }
+//// android/os/PowerManager.java
+package android.os;
+/** The phone may fall asleep whenever nobody holds it awake, even between two songs. */
+public final class PowerManager { public static final java.util.Set<Object> held = new java.util.HashSet<>(); public static boolean awake() { return !held.isEmpty() || android.media.MediaPlayer.sounding != null && android.media.MediaPlayer.sounding.awake; }
+    public WakeLock newWakeLock(int level, String tag) { if (level != 1 || !tag.contains(":")) throw new IllegalArgumentException(tag); return new WakeLock(); }
+    public final class WakeLock { private boolean counted = true; public void setReferenceCounted(boolean b) { counted = b; } public void acquire(long limit) { held.add(this); sim.Sim.post(this, () -> held.remove(this), limit); } public void release() { sim.Sim.remove(this, null); if (!held.remove(this) && counted) throw new RuntimeException("WakeLock under-locked"); } public boolean isHeld() { return held.contains(this); } } }
+//// android/media/MediaPlayer.java
+package android.media;
+import sim.*;
+/** Behaves like Android's: a call in the wrong state is an error. */
+public class MediaPlayer { public interface OnPreparedListener { void onPrepared(MediaPlayer m); } public interface OnCompletionListener { void onCompletion(MediaPlayer m); } public interface OnErrorListener { boolean onError(MediaPlayer m, int w, int e); }
+    public static MediaPlayer sounding; /** Every player that still holds a file open. */ public static final java.util.Set<MediaPlayer> open = new java.util.LinkedHashSet<>(); public World.File file; private OnPreparedListener p; private OnCompletionListener c; private OnErrorListener e; private String state = "idle"; private long started; private int position; public boolean wake, awake;
+    private void need(String... ok) { for (String s : ok) if (s.equals(state)) return; throw new IllegalStateException("MediaPlayer is " + state); }
+    public void setWakeMode(android.content.Context c, int m) { wake = true; } public void setAudioAttributes(AudioAttributes a) { need("idle"); } public void setOnPreparedListener(OnPreparedListener l) { p = l; } public void setOnCompletionListener(OnCompletionListener l) { c = l; } public void setOnErrorListener(OnErrorListener l) { e = l; }
+    public void setDataSource(android.content.Context x, android.net.Uri u) throws java.io.IOException { need("idle"); file = World.file(u); if (file == null) throw new java.io.FileNotFoundException(u.toString()); state = "set"; open.add(this); }
+    public void prepareAsync() { need("set"); state = "preparing"; Sim.post(this, () -> { if (file.broken) { state = "error"; e.onError(this, 1, 0); } else { state = "ready"; p.onPrepared(this); } }, 60); }
+    public void start() { need("ready", "playing", "paused", "done"); if (sounding != null && sounding != this) throw new IllegalStateException("Two songs at once"); if (state.equals("done")) position = 0; if (!state.equals("playing")) { started = Sim.now; state = "playing"; awake = wake; sounding = this; Sim.log.add("sound: " + file.title); ending(); } }
+    private void ending() { Sim.remove(this, null); Sim.post(this, () -> { position = file.duration; state = "done"; sounding = null; c.onCompletion(this); awake = false; }, file.duration - position); }
+    public void pause() { need("playing", "paused", "done"); if (state.equals("playing")) { position = getCurrentPosition(); state = "paused"; sounding = null; Sim.remove(this, null); Sim.log.add("silence"); } }
+    public void seekTo(int ms) { need("ready", "playing", "paused", "done"); position = ms; started = Sim.now; if (state.equals("playing")) ending(); if (state.equals("done")) state = "paused"; } public boolean isPlaying() { if (state.equals("released")) throw new IllegalStateException(); return state.equals("playing"); }
+    public int getCurrentPosition() { need("ready", "playing", "paused", "done"); return state.equals("playing") ? (int) Math.min(file.duration, position + Sim.now - started) : position; }
+    public void release() { state = "released"; open.remove(this); Sim.remove(this, null); if (sounding == this) sounding = null; } }
+//// android/media/MediaMetadata.java
+package android.media;
+import java.util.*;
+public final class MediaMetadata { public final Map<String, Object> m = new HashMap<>(); public static final class Builder { private final MediaMetadata d = new MediaMetadata(); public Builder putString(String k, String v) { d.m.put(k, v); return this; } public Builder putLong(String k, long v) { d.m.put(k, v); return this; } public Builder putBitmap(String k, android.graphics.Bitmap v) { d.m.put(k, v); return this; } public MediaMetadata build() { return d; } } }
+//// android/media/session/PlaybackState.java
+package android.media.session;
+public final class PlaybackState { public int state; public long position, actions; public float speed; public static final class Builder { private final PlaybackState s = new PlaybackState(); public Builder setActions(long a) { s.actions = a; return this; } public Builder setState(int st, long p, float v) { s.state = st; s.position = p; s.speed = v; return this; } public PlaybackState build() { return s; } } }
+//// android/media/session/MediaSession.java
+package android.media.session;
+public final class MediaSession { public static MediaSession last; public static final class Token { } public static abstract class Callback { public void onPlay() { } public void onPause() { } public void onStop() { } public void onSkipToNext() { } public void onSkipToPrevious() { } public void onSeekTo(long p) { } }
+    public Callback callback; public boolean active; public PlaybackState state; public android.media.MediaMetadata metadata; public android.content.ComponentName buttons; public MediaSession(android.content.Context c, String t) { last = this; } public void setCallback(Callback c, android.os.Handler h) { callback = c; } public void setSessionActivity(android.app.PendingIntent p) { } public void setMediaButtonBroadcastReceiver(android.content.ComponentName c) { buttons = c; } public void setActive(boolean a) { active = a; } public void setPlaybackState(PlaybackState s) { state = s; } public void setMetadata(android.media.MediaMetadata m) { metadata = m; } public Token getSessionToken() { return new Token(); } }
+//// android/graphics/drawable/Icon.java
+package android.graphics.drawable;
+public final class Icon { public final int id; private Icon(int i) { id = i; } public static Icon createWithResource(android.content.Context c, int id) { return new Icon(id); } }
+//// android/app/PendingIntent.java
+package android.app;
+import android.content.*;
+public final class PendingIntent { public final Intent intent; private PendingIntent(Intent i) { intent = i; } public static PendingIntent getActivity(Context c, int r, Intent i, int f) { check(f); return new PendingIntent(i); } private IntentSender sender; public static PendingIntent question(IntentSender s) { PendingIntent p = new PendingIntent(null); p.sender = s; return p; } public IntentSender getIntentSender() { return sender; } public static PendingIntent getService(Context c, int r, Intent i, int f) { check(f); return new PendingIntent(i); } private static void check(int f) { if ((f & 0x04000000) == 0) throw new IllegalArgumentException("Android 12 needs FLAG_IMMUTABLE"); } }
+//// android/app/ActivityOptions.java
+package android.app;
+public class ActivityOptions { private int mode; public static ActivityOptions makeBasic() { return new ActivityOptions(); } public ActivityOptions setPendingIntentBackgroundActivityStartMode(int m) { mode = m; return this; } public android.os.Bundle toBundle() { android.os.Bundle b = new android.os.Bundle(); b.putInt("start mode", mode); return b; } }
+//// android/app/NotificationChannel.java
+package android.app;
+public final class NotificationChannel { public final String id; public NotificationChannel(String i, CharSequence n, int imp) { id = i; } public void setShowBadge(boolean b) { } public void setDescription(String d) { } }
+//// android/app/NotificationManager.java
+package android.app;
+import sim.World;
+public class NotificationManager { public void createNotificationChannel(NotificationChannel c) { World.channels.add(c.id); } public void notify(int id, Notification n) { World.show(n); World.updates++; } public void cancel(int id) { World.note = null; } }
+//// android/app/Notification.java
+package android.app;
+import java.util.*;
+public class Notification { public String channel, title, text; public boolean ongoing; public Object picture, style; public PendingIntent tap, swipe; public final List<Action> actions = new ArrayList<>();
+    public static class Action { public String title; public PendingIntent intent; public int icon; public static final class Builder { private final Action a = new Action(); public Builder(android.graphics.drawable.Icon i, CharSequence t, PendingIntent p) { a.icon = i.id; a.title = t.toString(); a.intent = p; } public Action build() { return a; } } }
+    public static abstract class Style { } public static class MediaStyle extends Style { public MediaStyle setMediaSession(android.media.session.MediaSession.Token t) { if (t == null) throw new NullPointerException(); return this; } public MediaStyle setShowActionsInCompactView(int... a) { return this; } }
+    public static class Builder { private final Notification n = new Notification(); public Builder(android.content.Context c, String ch) { n.channel = ch; } public Builder setSmallIcon(int i) { return this; } public Builder setContentTitle(CharSequence t) { n.title = "" + t; return this; } public Builder setContentText(CharSequence t) { n.text = "" + t; return this; } public Builder setContentIntent(PendingIntent p) { n.tap = p; return this; } public Builder setDeleteIntent(PendingIntent p) { n.swipe = p; return this; } public Builder setVisibility(int v) { return this; } public Builder setOngoing(boolean b) { n.ongoing = b; return this; } public Builder setShowWhen(boolean b) { return this; } public Builder setColor(int c) { return this; } public Builder setCategory(String c) { return this; } public Builder setForegroundServiceBehavior(int b) { return this; } public Builder setStyle(Style s) { n.style = s; return this; } public Builder setLargeIcon(android.graphics.Bitmap b) { n.picture = b; return this; } public Builder addAction(Action a) { n.actions.add(a); return this; } public Notification build() { return n; } } }
+//// android/app/Service.java
+package android.app;
+import android.content.*; import sim.*;
+public abstract class Service extends Context { public void onCreate() { } public int onStartCommand(Intent i, int f, int id) { return 0; } public void onDestroy() { } public void onTaskRemoved(Intent i) { } public abstract android.os.IBinder onBind(Intent i); public final void startForeground(int id, Notification n, int type) { if (n.channel == null || !World.channels.contains(n.channel)) throw new IllegalStateException("Bad notification: no channel"); if (type != 2) throw new IllegalStateException("type"); World.foreground = true; World.promised = false; World.show(n); Sim.log.add("foreground"); } public final void stopForeground(int f) { if (World.foreground) Sim.log.add("background"); World.foreground = false; if (f == 1) World.note = null; } public final void stopSelf() { World.stopService(); } }
+//// android/app/Activity.java
+package android.app;
+import android.content.*; import android.os.Bundle; import android.view.*; import sim.*;
+public class Activity extends Context { private final Window window = new Window(); private boolean dead; public boolean finished; private Intent intent = new Intent("android.intent.action.MAIN");
+    protected void onCreate(Bundle b) { } protected void onStart() { } protected void onResume() { } protected void onPause() { } protected void onStop() { } protected void onDestroy() { } protected void onNewIntent(Intent i) { } public void onBackPressed() { finished = true; } public void onRequestPermissionsResult(int r, String[] p, int[] g) { } public boolean shouldShowRequestPermissionRationale(String p) { return World.refusals == 1; }
+    public final void requestPermissions(String[] p, int code) { Sim.log.add("asks " + p[0]); asked = p; askedCode = code; } private String[] asked; private int askedCode; public final void answer(boolean yes) { World.mayRead = yes; if (!yes) World.refusals++; onPause(); onRequestPermissionsResult(askedCode, asked, new int[] {yes ? 0 : -1}); onResume(); Sim.settle(); }
+    /** From Android 14 on, a question asked without the app's own permission to open it is dropped without a word. */
+    public void startIntentSenderForResult(IntentSender s, int code, Intent fill, int a, int b, int c, Bundle o) throws IntentSender.SendIntentException { if (World.sdk >= 34 && (o == null || o.getInt("start mode") != 1)) { Sim.log.add("Background activity launch blocked!"); return; } World.question = s; World.questionCode = code; Sim.log.add("asks to " + s.what + " " + s.file.title); } protected void onActivityResult(int code, int result, Intent data) { } public final void answered(int code, boolean yes) { onPause(); onActivityResult(code, yes ? -1 : 0, null); onResume(); }
+    protected void onSaveInstanceState(Bundle b) { } public final void save(Bundle b) { onSaveInstanceState(b); } public int volume = -1; public final void setVolumeControlStream(int s) { volume = s; }
+    public Window getWindow() { return window; } public Intent getIntent() { return intent; } public void setIntent(Intent i) { intent = i; } public void finish() { finished = true; } public boolean isDestroyed() { return dead; } public final void runOnUiThread(Runnable r) { Sim.post(this, r, 0); }
+    public void setContentView(View v) { android.widget.FrameLayout top = new android.widget.FrameLayout(this); top.addView(v); Sim.root = top; Sim.layoutWanted = true; }
+    public final void create() { create(null); } public final void create(Bundle b) { World.activeOnTop = true; onCreate(b); onStart(); Sim.layout(); Sim.sendInsets(); onResume(); Sim.layout(); } public final void resume() { World.activeOnTop = true; onStart(); onResume(); Sim.layout(); } public final void leave() { onPause(); World.activeOnTop = false; Sim.setIme(false); onStop(); Sim.layout(); } public final void destroy() { onDestroy(); dead = true; } public final void pressBack() { onBackPressed(); Sim.settle(); } public final void arrive(Intent i) { onNewIntent(i); Sim.settle(); } }
+//// sim/World.java
+package sim;
+import android.app.*; import android.content.*; import android.database.ContentObserver; import java.util.*;
+/** The songs on the pretend phone, and what Android is doing for the player. */
+public final class World {
+    public static final class File { public final long id; public String title, artist, album, folder = "Music/", file; public int track, duration; public long added; public boolean broken, /** The name is written inside the file, so renaming the file doesn't change it. */ tagged; public byte[] cover; public File(long id, String t, String a, String al, int tr, int d) { this.id = id; title = t; artist = a; album = al; track = tr; duration = d; added = id; file = t + ".mp3"; } }
+    public static final List<File> files = new ArrayList<>(); public static final Map<String, Map<String, Object>> saved = new HashMap<>(); public static final Map<BroadcastReceiver, String> receivers = new HashMap<>(); public static final List<ContentObserver> observers = new ArrayList<>(); public static final Set<String> channels = new HashSet<>();
+    /** Counts the processes the app has had. */ public static volatile int life;
+    public static int sdk = 35; public static boolean refusesNames, mayRead, inCall, foreground, promised, activeOnTop, noDatabase, backgroundStartsRefused; public static int reads, updates, refusals, writes; /** Android writes a whole settings file again when one value in it changes. */ public static long written; public static android.media.AudioManager.OnAudioFocusChangeListener focus; public static Notification note; public static Activity activity; public static Service service; public static ContentResolver resolver = new ContentResolver(); public static Context app = new Context() { };
+    public static File file(android.net.Uri u) { String s = u.toString(); long id = Long.parseLong(s.substring(s.lastIndexOf('/') + 1)); for (File f : files) if (f.id == id) return f; return null; }
+    public static Object service(Class<?> c) { try { return c.getDeclaredConstructor().newInstance(); } catch (ReflectiveOperationException e) { throw new IllegalStateException(c + ": " + e); } }
+    /** What Android's own window is asking the user, and the files the app may change since. */
+    public static IntentSender question; public static int questionCode; public static final Set<Long> allowed = new HashSet<>();
+    public static void answer(boolean yes) { IntentSender q = question; if (q == null) throw new IllegalStateException("Android isn't asking anything"); question = null; if (yes && q.what.equals("delete")) { files.remove(q.file); changedLater(); } else if (yes) allowed.add(q.file.id); activity.answered(questionCode, yes); Sim.settle(); }
+    public static void changedLater() { Sim.post(World.class, () -> { for (ContentObserver o : new ArrayList<>(observers)) o.onChange(false); }, 40); }
+    public static void show(Notification n) { note = n; }
+    static Service create() { try { return (Service) Class.forName("in.dainwi.hum.PlayerService").getDeclaredConstructor().newInstance(); } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); } }
+    public static void startService(Intent i, boolean promise) { if (!activeOnTop && !foreground && backgroundStartsRefused) throw new IllegalStateException("ForegroundServiceStartNotAllowedException"); if (promise) { promised = true; Sim.post(World.class, () -> { if (promised) throw new IllegalStateException("ForegroundServiceDidNotStartInTimeException"); }, 5000); } Sim.post(World.class, () -> { if (service == null) { service = create(); service.onCreate(); } service.onStartCommand(i, 0, 1); }, 15); }
+    public static void stopService() { if (service != null) { Service s = service; service = null; if (foreground) note = null; foreground = false; Sim.log.add("service ends"); Sim.post(World.class, s::onDestroy, 1); } }
+    public static void send(PendingIntent p) { startService(p.intent, false); Sim.pass(60); }
+    public static void broadcast(String action) { for (Map.Entry<BroadcastReceiver, String> e : new ArrayList<>(receivers.entrySet())) if (e.getValue().equals(action)) e.getKey().onReceive(app, new Intent(action)); Sim.pass(30); }
+    public static void focusChange(int c) { if (focus != null) focus.onAudioFocusChange(c); Sim.pass(100); }
+    public static void filesChanged() { for (ContentObserver o : new ArrayList<>(observers)) o.onChange(false); Sim.settle(); Sim.pass(2000); Sim.settle(); }
+    private static void screen(Intent i, android.os.Bundle b) { try { activity = (Activity) Class.forName("in.dainwi.hum.MusicActivity").getDeclaredConstructor().newInstance(); } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); } if (i != null) activity.setIntent(i); activity.create(b); }
+    public static void start() { screen(null, null); Sim.settle(); }
+    /** The first moment on screen, before anything has been read. */
+    public static void glimpse() { screen(null, null); }
+    /** Opened by a notification when no screen of the app exists. */
+    public static void open(Intent i) { screen(i, null); Sim.settle(); }
+    /** A screen that an earlier version left behind comes back. */
+    public static void bringBack(android.os.Bundle b) { screen(null, b); Sim.settle(); }
+    /** What Android does when dark mode comes on: the same screen, made again. */
+    public static void remake() { android.os.Bundle b = new android.os.Bundle(); Intent i = activity.getIntent(); activity.leave(); activity.save(b); activity.destroy(); screen(i, b); Sim.settle(); }
+    /** When set, reading the songs waits for it, as on a slow phone. */
+    public static volatile java.util.concurrent.CountDownLatch slow;
+    /** The process ends, as when Android needs the memory. Only what was saved remains. */
+    public static void die() { life++; try { java.lang.reflect.Field f = Class.forName("in.dainwi.hum.Player").getDeclaredField("only"); f.setAccessible(true); f.set(null, null); } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); } question = null; allowed.clear(); Sim.tasks.clear(); Sim.frames.clear(); android.os.PowerManager.held.clear(); Sim.ime = false; service = null; foreground = promised = false; note = null; focus = null; receivers.clear(); observers.clear(); android.media.MediaPlayer.sounding = null; android.media.MediaPlayer.open.clear(); Sim.root = null; activeOnTop = false; }
+}

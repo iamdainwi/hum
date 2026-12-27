@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hum</string>
+
+    <string name="about">Hum plays the songs saved on this phone.</string>
+    <string name="allow">Allow access to your music</string>
+    <string name="allow_settings">Open settings to allow it</string>
+    <string name="reading">Looking for music…</string>
+    <string name="no_music">No music on this phone yet. Songs you download or copy to the Music folder will show up here.</string>
+    <string name="no_match">Nothing matches “%1$s”.</string>
+
+    <string name="search">Search your music</string>
+    <string name="songs">Songs</string>
+    <string name="albums">Albums</string>
+    <string name="artists">Artists</string>
+    <string name="playlists">Playlists</string>
+    <string name="shuffle_all">Shuffle %1$s</string>
+    <string name="recent">Recently added</string>
+
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="shuffle_on">Shuffle is on</string>
+    <string name="shuffle_off">Shuffle is off</string>
+    <string name="repeat_off">Repeat is off</string>
+    <string name="repeat_all">Repeats the list</string>
+    <string name="repeat_one">Repeats this song</string>
+    <string name="close">Back to the list</string>
+    <string name="place">Place in the song</string>
+
+    <string name="favourite">Favourite</string>
+    <string name="favourite_on">In favourites</string>
+    <string name="up_next">Up next</string>
+    <string name="up_next_empty">Nothing else is lined up.</string>
+    <string name="sleep">Sleep</string>
+    <string name="sleep_left">Sleep in %1$d min</string>
+    <string name="sleep_end">Sleep after this</string>
+    <string name="sleep_help">Stop the music after</string>
+    <string name="sleep_15">15 minutes</string>
+    <string name="sleep_30">30 minutes</string>
+    <string name="sleep_60">1 hour</string>
+    <string name="sleep_song">When this song ends</string>
+    <string name="sleep_off">Turn off</string>
+
+    <string name="play_next">Play next</string>
+    <string name="plays_next">%1$s plays next.</string>
+    <string name="add">Add to a playlist</string>
+    <string name="added">%1$s added to %2$s.</string>
+    <string name="already">%1$s is already in %2$s.</string>
+    <string name="add_favourite">Add to favourites</string>
+    <string name="remove_favourite">Remove from favourites</string>
+    <string name="remove">Remove from this playlist</string>
+    <string name="go_album">Go to album</string>
+    <string name="go_artist">Go to artist</string>
+    <string name="more">More options</string>
+
+    <string name="rename">Rename</string>
+    <string name="song_name">Song name</string>
+    <string name="save">Save</string>
+    <string name="cannot_rename">%1$s couldn’t be renamed.</string>
+    <string name="kept_file">Android kept the old file name. Hum shows the new one.</string>
+    <string name="delete_song">Delete from phone</string>
+    <string name="deleted">%1$s deleted.</string>
+    <string name="cannot_delete">%1$s couldn’t be deleted.</string>
+
+    <string name="new_playlist">New playlist</string>
+    <string name="playlist_name">Playlist name</string>
+    <string name="create">Create</string>
+    <string name="name_empty">Type a name first.</string>
+    <string name="name_taken">There’s already a playlist with that name.</string>
+    <string name="playlist_empty">Nothing here yet. Hold a song, then tap Add to a playlist.</string>
+    <string name="delete_playlist">Delete playlist</string>
+    <string name="delete_help">The songs stay on your phone.</string>
+    <string name="delete">Delete</string>
+    <string name="keep">Keep it</string>
+
+    <string name="cannot_play">%1$s can’t be played. Skipping it.</string>
+    <string name="channel">Now playing</string>
+</resources>

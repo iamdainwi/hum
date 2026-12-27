@@ -1,0 +1,424 @@
+//// sim/Sim.java
+package sim;
+
+import android.view.*;
+import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.util.*;
+import java.util.List;
+
+/** A pretend phone: its clock, screen, keyboard and touch. */
+public final class Sim {
+    public static final class Task { public Object owner; public Runnable run; public long at, order; }
+    public interface Frame { boolean step(long now); }
+
+    public static int width = 1200, height = 2670, statusBar = 108, navBar = 72, imeHeight = 930;
+    public static float density = 3f, fontScale = 1f;
+    /** Android's own tables: with a larger text setting, small text grows more than large text. */
+    public static float sp(float size) {
+        float[] from = {8, 10, 12, 14, 18, 20, 24, 30, 100}, to = fontScale == 1.15f ? new float[] {9.2f, 11.5f, 13.8f, 16.4f, 19.8f, 21.8f, 25.2f, 30, 100}
+                : fontScale == 1.3f ? new float[] {10.4f, 13, 15.6f, 18.8f, 21.6f, 23.6f, 26.4f, 30, 100} : fontScale == 2 ? new float[] {16, 20, 24, 26, 30, 34, 36, 38, 100} : null;
+        if (to == null || size < 8 || size > 100) return size * fontScale;
+        int i = 0; while (i < from.length - 2 && size > from[i + 1]) i++;
+        return to[i] + (to[i + 1] - to[i]) * (size - from[i]) / (from[i + 1] - from[i]);
+    }
+    public static boolean night, ime, layoutWanted = true, is24Hour;
+    public static long now = 1_000_000, order;
+    public static int finger;
+    public static Calendar wall = new GregorianCalendar(2026, Calendar.DECEMBER, 27, 14, 30);
+    public static final List<Task> tasks = new ArrayList<>();
+    public static final List<Frame> frames = new ArrayList<>();
+    public static final List<String> log = new ArrayList<>();
+    public static View root;
+    public static File res;
+
+    public static synchronized void post(Object owner, Runnable run, long delay) {
+        Task t = new Task(); t.owner = owner; t.run = run; t.at = now + Math.max(0, delay); t.order = order++; tasks.add(t);
+    }
+    public static synchronized void remove(Object owner, Runnable run) {
+        tasks.removeIf(t -> t.owner == owner && (run == null || t.run == run));
+    }
+    private static synchronized Task due() {
+        Task best = null;
+        for (Task t : tasks) if (t.at <= now && (best == null || t.at < best.at || t.at == best.at && t.order < best.order)) best = t;
+        if (best != null) tasks.remove(best);
+        return best;
+    }
+    /** Lets this much time pass, frame by frame. */
+    public static void pass(long ms) {
+        long end = now + ms;
+        flush();
+        while (now < end) {
+            now = Math.min(end, now + 8);
+            flush();
+            for (Frame f : new ArrayList<>(frames)) if (frames.contains(f) && !f.step(now)) frames.remove(f);
+            layout();
+        }
+        layout();
+    }
+    /** How many small jobs ran, for measuring. */ public static long ran;
+    private static void flush() { for (Task t; (t = due()) != null; ) { ran++; t.run.run(); layout(); } }
+    /** Waits for background work, such as reading the app list, then lets animations finish. */
+    public static void settle() {
+        for (int quiet = 0; quiet < 12; ) { int before; synchronized (Sim.class) { before = tasks.size(); }
+            try { Thread.sleep(3); } catch (InterruptedException e) { return; }
+            flush(); int after; synchronized (Sim.class) { after = tasks.size(); } quiet = before == after ? quiet + 1 : 0; }
+        pass(700);
+    }
+    public static void layout() {
+        for (int i = 0; root != null && layoutWanted; i++) {
+            if (i > 20) throw new IllegalStateException("Layout never settles");
+            layoutWanted = false;
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, width, height);
+        }
+    }
+    public static void sendInsets() { if (root != null) { root.dispatchApplyWindowInsets(new WindowInsets(statusBar, navBar, ime ? imeHeight : 0)); layout(); } }
+    public static void setIme(boolean on) { if (ime != on) { ime = on; log.add(on ? "keyboard shown" : "keyboard hidden"); sendInsets(); } }
+
+    public static void touch(int action, float x, float y) {
+        if (ime && y > height - imeHeight) throw new IllegalStateException("The keyboard covers " + x + "," + y);
+        root.dispatchTouchEvent(new MotionEvent(action, x, y, now)); layout();
+    }
+    public static void tap(float x, float y) { touch(0, x, y); pass(40); touch(1, x, y); pass(20); settle(); }
+    public static void hold(float x, float y) { touch(0, x, y); pass(600); touch(1, x, y); settle(); }
+    public static void swipe(float x, float y, float toX, float toY, long ms) { drag(x, y, toX, toY, ms); touch(1, toX, toY); settle(); }
+    /** Moves a finger without lifting it. */
+    public static void drag(float x, float y, float toX, float toY, long ms) { touch(0, x, y); move(x, y, toX, toY, ms); }
+    public static void move(float x, float y, float toX, float toY, long ms) {
+        int steps = (int) Math.max(2, ms / 8);
+        for (int i = 1; i <= steps; i++) { pass(ms / steps); touch(2, x + (toX - x) * i / steps, y + (toY - y) * i / steps); }
+    }
+
+    public static BufferedImage shot(String file, int paper) throws Exception {
+        layout();
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        g.setColor(new Color(paper)); g.fillRect(0, 0, width, height);
+        root.paint(g, 1f);
+        Color mark = night ? new Color(0xFAF9F5) : new Color(0x141413);
+        g.setColor(mark); g.setFont(new Font("SansSerif", Font.BOLD, (int) (13 * density)));
+        g.drawString(android.text.format.DateFormat.format(is24Hour ? "HH:mm" : "h:mm", wall).toString(), 24 * density, statusBar - 11 * density);
+        g.fillOval(width / 2 - (int) (9 * density), (int) (8 * density), (int) (18 * density), (int) (18 * density));
+        g.fillRoundRect(width - (int) (46 * density), statusBar - (int) (21 * density), (int) (22 * density), (int) (11 * density), 10, 10);
+        if (ime) { g.setColor(night ? new Color(0x1B1B1A) : new Color(0xDEDCD3)); g.fillRect(0, height - imeHeight, width, imeHeight);
+            g.setColor(night ? new Color(0x33332F) : Color.WHITE); int kw = width / 10, kh = 150, top = height - imeHeight + 60; int[] keys = {10, 9, 7};
+            for (int r = 0; r < 3; r++) for (int k = 0; k < keys[r]; k++) g.fillRoundRect((width - keys[r] * kw) / 2 + k * kw + 8, top + r * (kh + 24), kw - 16, kh, 20, 20);
+            g.fillRoundRect(width / 4, top + 3 * (kh + 24), width / 2, kh, 20, 20); }
+        g.setColor(mark); g.fillRoundRect(width / 2 - (int) (54 * density), height - (int) (13 * density), (int) (108 * density), (int) (4 * density), 12, 12);
+        g.dispose();
+        if (file != null) javax.imageio.ImageIO.write(img, "png", new File(file));
+        return img;
+    }
+}
+//// android/view/MotionEvent.java
+package android.view;
+public final class MotionEvent {
+    public static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3;
+    private int action; private float x, y; private final float rawX, rawY; private final long time; private int id = sim.Sim.finger;
+    public MotionEvent(int action, float x, float y, long time) { this(action, x, y, x, y, time); }
+    private MotionEvent(int a, float x, float y, float rx, float ry, long t) { action = a; this.x = x; this.y = y; rawX = rx; rawY = ry; time = t; }
+    public static MotionEvent obtain(MotionEvent e) { return new MotionEvent(e.action, e.x, e.y, e.rawX, e.rawY, e.time); }
+    public void setAction(int a) { action = a; }
+    public void offsetLocation(float dx, float dy) { x += dx; y += dy; }
+    public int getActionMasked() { return action; }
+    public int getAction() { return action; }
+    public float getX() { return x; } public float getY() { return y; }
+    public float getX(int i) { return x; } public float getY(int i) { return y; }
+    public float getRawX() { return rawX; } public float getRawY() { return rawY; }
+    public int getPointerId(int i) { return id; } public int findPointerIndex(int id) { return id == this.id ? 0 : -1; }
+    public long getEventTime() { return time; } public void recycle() { }
+}
+//// android/view/VelocityTracker.java
+package android.view;
+import java.util.*;
+public final class VelocityTracker {
+    private final List<float[]> points = new ArrayList<>(); private float vy;
+    public static VelocityTracker obtain() { return new VelocityTracker(); }
+    public void clear() { points.clear(); } public void recycle() { }
+    public void addMovement(MotionEvent e) { points.add(new float[] {e.getEventTime(), e.getRawY()}); }
+    public void computeCurrentVelocity(int units) {
+        vy = 0; if (points.size() < 2) return; float[] last = points.get(points.size() - 1), first = last;
+        for (float[] p : points) if (last[0] - p[0] <= 100) { first = p; break; }
+        if (last[0] > first[0]) vy = (last[1] - first[1]) / (last[0] - first[0]) * units;
+    }
+    public float getYVelocity() { return vy; } public float getYVelocity(int id) { return vy; }
+}
+//// android/view/ViewConfiguration.java
+package android.view;
+public class ViewConfiguration {
+    public static ViewConfiguration get(android.content.Context c) { return new ViewConfiguration(); }
+    public int getScaledTouchSlop() { return Math.round(8 * sim.Sim.density); }
+    public static int getLongPressTimeout() { return 400; }
+}
+//// android/view/ViewParent.java
+package android.view;
+public interface ViewParent { ViewParent getParent(); void requestDisallowInterceptTouchEvent(boolean no); void requestLayout(); }
+//// android/view/WindowInsets.java
+package android.view;
+import android.graphics.Insets;
+public final class WindowInsets {
+    public static final WindowInsets CONSUMED = new WindowInsets(0, 0, 0);
+    private final int top, bottom, ime;
+    public WindowInsets(int top, int bottom, int ime) { this.top = top; this.bottom = bottom; this.ime = ime; }
+    public Insets getInsets(int types) { return Insets.of(0, (types & 1) != 0 ? top : 0, 0, Math.max((types & 2) != 0 ? bottom : 0, (types & 8) != 0 ? ime : 0)); }
+    public boolean isVisible(int types) { return (types & 8) == 0 || ime > 0; }
+    public static final class Type { public static int systemBars() { return 3; } public static int displayCutout() { return 128; } public static int ime() { return 8; } }
+}
+//// android/graphics/Insets.java
+package android.graphics;
+public final class Insets { public final int left, top, right, bottom;
+    private Insets(int l, int t, int r, int b) { left = l; top = t; right = r; bottom = b; }
+    public static Insets of(int l, int t, int r, int b) { return new Insets(l, t, r, b); } }
+//// android/graphics/Rect.java
+package android.graphics;
+public final class Rect { public int left, top, right, bottom; public Rect() { }
+    public Rect(int l, int t, int r, int b) { left = l; top = t; right = r; bottom = b; } }
+//// android/graphics/Typeface.java
+package android.graphics;
+public class Typeface { public final java.awt.Font font; public final float ascent, descent;
+    public static final Typeface SERIF = new Typeface(new java.awt.Font("Serif", 0, 1), .9f, .25f), DEFAULT = new Typeface(new java.awt.Font("SansSerif", 0, 1), .93f, .24f);
+    public Typeface(java.awt.Font f, float a, float d) { font = f; ascent = a; descent = d; } }
+//// android/graphics/drawable/Drawable.java
+package android.graphics.drawable;
+public abstract class Drawable { public boolean pressed; public abstract void paint(java.awt.Graphics2D g, int w, int h, float alpha);
+    protected static java.awt.Color color(int argb, float alpha) { return new java.awt.Color(argb >> 16 & 255, argb >> 8 & 255, argb & 255, Math.round((argb >>> 24) * alpha)); } }
+//// android/graphics/drawable/ColorDrawable.java
+package android.graphics.drawable;
+public class ColorDrawable extends Drawable { private final int c; public ColorDrawable(int c) { this.c = c; }
+    @Override public void paint(java.awt.Graphics2D g, int w, int h, float a) { g.setColor(color(c, a)); g.fillRect(0, 0, w, h); } }
+//// android/graphics/drawable/GradientDrawable.java
+package android.graphics.drawable;
+public class GradientDrawable extends Drawable { public static final int RECTANGLE = 0, OVAL = 1; private android.content.res.ColorStateList c = android.content.res.ColorStateList.valueOf(0); private float[] r = new float[8]; private int shape;
+    public void setColor(int c) { this.c = android.content.res.ColorStateList.valueOf(c); } public void setColor(android.content.res.ColorStateList c) { this.c = c; } public void setCornerRadii(float[] r) { this.r = r; } public void setCornerRadius(float x) { r = new float[] {x, x, x, x, x, x, x, x}; } public void setShape(int s) { shape = s; }
+    @Override public void paint(java.awt.Graphics2D g, int w, int h, float a) { g.setColor(color(c.at(pressed, false, false), a)); if (shape == OVAL) { g.fill(new java.awt.geom.Ellipse2D.Float(0, 0, w, h)); return; } g.fill(outline(w, h)); }
+    public java.awt.Shape outline(int w, int h) { float t = r[0], b = r[4]; java.awt.geom.Path2D p = new java.awt.geom.Path2D.Float(); p.moveTo(0, h - b); p.lineTo(0, t); p.quadTo(0, 0, t, 0); p.lineTo(w - t, 0); p.quadTo(w, 0, w, t); p.lineTo(w, h - b); p.quadTo(w, h, w - b, h); p.lineTo(b, h); p.quadTo(0, h, 0, h - b); p.closePath(); return p; } }
+//// android/view/View.java
+package android.view;
+
+import android.content.Context;
+import android.graphics.drawable.*;
+import java.awt.Graphics2D;
+import sim.Sim;
+
+public class View {
+    public static final int VISIBLE = 0, INVISIBLE = 4, GONE = 8;
+    public interface OnClickListener { void onClick(View v); }
+    public interface OnLongClickListener { boolean onLongClick(View v); }
+    public interface OnTouchListener { boolean onTouch(View v, MotionEvent e); }
+    public interface OnApplyWindowInsetsListener { WindowInsets onApplyWindowInsets(View v, WindowInsets i); }
+    public static class MeasureSpec {
+        public static final int UNSPECIFIED = 0, EXACTLY = 1 << 30, AT_MOST = 2 << 30;
+        public static int makeMeasureSpec(int size, int mode) { return Math.max(0, size) | mode; }
+        public static int getMode(int s) { return s & (3 << 30); } public static int getSize(int s) { return s & ~(3 << 30); }
+    }
+
+    protected final Context context; ViewGroup parent; ViewGroup.LayoutParams params;
+    private int left, top, right, bottom, measuredW, measuredH, minW, minH, visibility;
+    private int pl, pt, pr, pb; private float alpha = 1, tx, ty; private Drawable background;
+    private boolean enabled = true, clickable, longClickable, pressed, selected, focused, longDone; private CharSequence description;
+    private OnClickListener click; private OnLongClickListener longClick; private OnTouchListener touch; private OnApplyWindowInsetsListener insets;
+    private final Runnable longPress = () -> { if (pressed && performLongClick()) longDone = true; };
+
+    public View(Context context) { if (context == null) throw new NullPointerException("context"); this.context = context; }
+    public final Context getContext() { return context; }
+    public android.content.res.Resources getResources() { return context.getResources(); }
+    public final ViewParent getParent() { return parent; }
+    public ViewGroup.LayoutParams getLayoutParams() { return params; }
+    public void setLayoutParams(ViewGroup.LayoutParams p) { if (p == null) throw new NullPointerException("params"); params = p; requestLayout(); }
+    public final int getLeft() { return left; } public final int getTop() { return top; } public final int getRight() { return right; } public final int getBottom() { return bottom; }
+    public final int getWidth() { return right - left; } public final int getHeight() { return bottom - top; }
+    public final int getMeasuredWidth() { return measuredW; } public final int getMeasuredHeight() { return measuredH; }
+    public int getPaddingLeft() { return pl; } public int getPaddingTop() { return pt; } public int getPaddingRight() { return pr; } public int getPaddingBottom() { return pb; }
+    public void setPadding(int l, int t, int r, int b) { if (l != pl || t != pt || r != pr || b != pb) { pl = l; pt = t; pr = r; pb = b; requestLayout(); } }
+    public void setMinimumHeight(int h) { minH = h; requestLayout(); } public void setMinimumWidth(int w) { minW = w; requestLayout(); }
+    protected int getSuggestedMinimumHeight() { return minH; } protected int getSuggestedMinimumWidth() { return minW; }
+    public void setBackground(Drawable d) { background = d; } public void setBackgroundColor(int c) { background = new ColorDrawable(c); }
+    public void setAlpha(float a) { alpha = a; } public float getAlpha() { return alpha; }
+    public void setTranslationY(float y) { ty = y; } public float getTranslationY() { return ty; }
+    public void setTranslationX(float x) { tx = x; } public float getTranslationX() { return tx; }
+    private float sx = 1; public void setScaleX(float s) { sx = s; } public float getScaleX() { return sx; } public void setPivotX(float p) { } public void setClipToOutline(boolean b) { round = b; } protected boolean round; public void setKeepScreenOn(boolean b) { } public void setElevation(float e) { }
+    public void setVisibility(int v) { if (v != visibility) { boolean relayout = v == GONE || visibility == GONE; visibility = v; if (relayout) requestLayout(); } }
+    public int getVisibility() { return visibility; }
+    public boolean isShown() { return visibility == VISIBLE && (parent == null || parent.isShown()); }
+    public void setEnabled(boolean e) { enabled = e; } public boolean isEnabled() { return enabled; }
+    public void setClickable(boolean c) { clickable = c; } public boolean isClickable() { return clickable; }
+    public void setPressed(boolean p) { if (pressed != p) { pressed = p; dispatchSetPressed(p); } } public boolean isPressed() { return pressed; }
+    protected void dispatchSetPressed(boolean p) { }
+    public void setSelected(boolean s) { selected = s; } public boolean isSelected() { return selected; }
+    public boolean isFocused() { return focused; } public final boolean requestFocus() { focused = true; return true; } public void clearFocus() { focused = false; }
+    public void setFocusable(boolean f) { } public void setImportantForAutofill(int i) { } public void scrollTo(int x, int y) { } public void setVerticalScrollBarEnabled(boolean b) { }
+    public void setContentDescription(CharSequence d) { description = d; } public CharSequence getContentDescription() { return description; }
+    public int reads; public void setImportantForAccessibility(int i) { reads = i; } public void setAccessibilityPaneTitle(CharSequence t) { } public void setAccessibilityHeading(boolean h) { }
+    public void forceHasOverlappingRendering(boolean b) { }
+    public void setOnClickListener(OnClickListener l) { click = l; clickable = true; }
+    public void setOnLongClickListener(OnLongClickListener l) { longClick = l; longClickable = true; }
+    public void setOnTouchListener(OnTouchListener l) { touch = l; }
+    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener l) { insets = l; }
+    public WindowInsets dispatchApplyWindowInsets(WindowInsets i) { return insets != null ? insets.onApplyWindowInsets(this, i) : i; }
+    public boolean performClick() { if (click == null) return false; click.onClick(this); return true; }
+    public boolean performLongClick() { if (longClick == null) return false; boolean done = longClick.onLongClick(this); if (done) Sim.log.add("buzz"); return done; }
+    public boolean post(Runnable r) { Sim.post(this, r, 0); return true; }
+    public boolean postDelayed(Runnable r, long d) { Sim.post(this, r, d); return true; }
+    public boolean removeCallbacks(Runnable r) { Sim.remove(this, r); return true; }
+    public android.os.IBinder getWindowToken() { return null; }
+    public boolean hasWindowFocus() { return true; }
+    public void invalidate() { }
+    public void requestLayout() { Sim.layoutWanted = true; }
+    public void getLocationOnScreen(int[] at) { float x = 0, y = 0; for (View v = this; v != null; v = v.parent) { x += v.left + v.tx; y += v.top + v.ty; } at[0] = Math.round(x); at[1] = Math.round(y); }
+    public ViewPropertyAnimator animate() { if (animator == null) animator = new ViewPropertyAnimator(this); return animator; }
+    private ViewPropertyAnimator animator;
+
+    public final void measure(int w, int h) { onMeasure(w, h); }
+    protected final void setMeasuredDimension(int w, int h) { measuredW = w; measuredH = h; }
+    public static int getDefaultSize(int size, int spec) { return MeasureSpec.getMode(spec) == MeasureSpec.UNSPECIFIED ? size : MeasureSpec.getSize(spec); }
+    public static int resolveSize(int size, int spec) {
+        int mode = MeasureSpec.getMode(spec), limit = MeasureSpec.getSize(spec);
+        return mode == MeasureSpec.EXACTLY ? limit : mode == MeasureSpec.AT_MOST ? Math.min(size, limit) : size;
+    }
+    protected void onMeasure(int w, int h) { setMeasuredDimension(getDefaultSize(minW, w), getDefaultSize(minH, h)); }
+    public void layout(int l, int t, int r, int b) { boolean changed = l != left || t != top || r != right || b != bottom; left = l; top = t; right = r; bottom = b; onLayout(changed, l, t, r, b); }
+    protected void onLayout(boolean changed, int l, int t, int r, int b) { }
+    public int getBaseline() { return -1; }
+
+    public final void paint(Graphics2D g, float a) {
+        if (visibility != VISIBLE || alpha * a <= 0) return;
+        Graphics2D c = (Graphics2D) g.create(); c.translate(left + tx, top + ty); if (sx != 1) c.scale(Math.max(sx, 0.0001f), 1); c.clipRect(0, 0, getWidth(), getHeight());
+        if (background != null) { background.pressed = pressed; background.paint(c, getWidth(), getHeight(), a * alpha); }
+        if (round && background instanceof GradientDrawable) c.clip(((GradientDrawable) background).outline(getWidth(), getHeight())); paintContent(c, a * alpha); c.dispose();
+    }
+    protected void paintContent(Graphics2D g, float a) { }
+
+    public boolean dispatchTouchEvent(MotionEvent e) { if (touch != null && enabled && touch.onTouch(this, e)) return true; return onTouchEvent(e); }
+    public boolean onTouchEvent(MotionEvent e) {
+        if (!clickable && !longClickable) return false;
+        if (!enabled) return true;
+        switch (e.getActionMasked()) {
+            case 0: longDone = false; setPressed(true); if (longClickable) Sim.post(this, longPress, 400); break;
+            case 2: int slop = Math.round(8 * Sim.density);
+                if (e.getX() < -slop || e.getY() < -slop || e.getX() > getWidth() + slop || e.getY() > getHeight() + slop) { Sim.remove(this, longPress); setPressed(false); } break;
+            case 1: if (pressed && !longDone) { Sim.remove(this, longPress); post(this::performClick); } setPressed(false); break;
+            case 3: Sim.remove(this, longPress); setPressed(false); break;
+        }
+        return true;
+    }
+}
+//// android/view/ViewPropertyAnimator.java
+package android.view;
+import sim.Sim;
+public class ViewPropertyAnimator {
+    private final View v; private float a0, a1, y0, y1; private long start, length = 300; private Runnable end; private android.animation.TimeInterpolator ease; private Sim.Frame frame; private boolean queued;
+    private boolean moveA, moveY;
+    ViewPropertyAnimator(View v) { this.v = v; }
+    private void go() { if (!queued) { queued = true; Sim.post(this, this::start, 0); } }
+    public ViewPropertyAnimator alpha(float a) { a1 = a; moveA = true; go(); return this; }
+    public ViewPropertyAnimator translationY(float y) { y1 = y; moveY = true; go(); return this; }
+    public ViewPropertyAnimator setDuration(long d) { length = d; return this; }
+    public ViewPropertyAnimator setInterpolator(android.animation.TimeInterpolator t) { ease = t; return this; }
+    public ViewPropertyAnimator withEndAction(Runnable r) { end = r; return this; }
+    public void cancel() { Sim.remove(this, null); queued = false; moveA = moveY = false; end = null; if (frame != null) { Sim.frames.remove(frame); frame = null; } }
+    public void start() { Sim.remove(this, null); queued = false; if (frame != null) Sim.frames.remove(frame); start = Sim.now; a0 = v.getAlpha(); y0 = v.getTranslationY(); final boolean A = moveA, Y = moveY; final Runnable done = end; end = null; moveA = moveY = false;
+        frame = now -> { float p = Math.min(1, (now - start) / (float) length), f = ease == null ? p : ease.getInterpolation(p);
+            if (A) v.setAlpha(a0 + (a1 - a0) * f); if (Y) v.setTranslationY(y0 + (y1 - y0) * f);
+            if (p == 1) { frame = null; if (done != null) done.run(); return false; } return true; };
+        Sim.frames.add(frame); }
+}
+//// android/view/ViewGroup.java
+package android.view;
+
+import android.content.Context;
+import java.util.*;
+
+public abstract class ViewGroup extends View implements ViewParent {
+    public static class LayoutParams { public static final int MATCH_PARENT = -1, WRAP_CONTENT = -2; public int width, height; public LayoutParams(int w, int h) { width = w; height = h; } }
+    public static class MarginLayoutParams extends LayoutParams { public int leftMargin, topMargin, rightMargin, bottomMargin; public MarginLayoutParams(int w, int h) { super(w, h); }
+        public void setMargins(int l, int t, int r, int b) { leftMargin = l; topMargin = t; rightMargin = r; bottomMargin = b; } }
+    protected final List<View> children = new ArrayList<>(); private View target; private boolean noIntercept;
+    public ViewGroup(Context c) { super(c); }
+    protected LayoutParams generateDefaultLayoutParams() { return new LayoutParams(-2, -2); }
+    public void addView(View v) { addView(v, v.params != null ? v.params : generateDefaultLayoutParams()); }
+    public void addView(View v, LayoutParams p) { if (v.parent != null) throw new IllegalStateException("The child already has a parent"); v.parent = this; v.params = p; children.add(v); requestLayout(); }
+    public void addView(View v, int w, int h) { LayoutParams p = generateDefaultLayoutParams(); p.width = w; p.height = h; addView(v, p); }
+    public void removeAllViews() { for (View v : children) v.parent = null; if (target != null) { View t = target; target = null; t.dispatchTouchEvent(new MotionEvent(3, 0, 0, sim.Sim.now)); } children.clear(); requestLayout(); }
+    public void removeView(View v) { if (children.remove(v)) v.parent = null; requestLayout(); }
+    public int getChildCount() { return children.size(); } public View getChildAt(int i) { return i < 0 || i >= children.size() ? null : children.get(i); } public int indexOfChild(View v) { return children.indexOf(v); }
+    public void setMotionEventSplittingEnabled(boolean b) { } public void setClipToPadding(boolean c) { } public void setClipChildren(boolean c) { }
+    @Override protected void dispatchSetPressed(boolean p) { for (View v : children) if (!v.isClickable()) v.setPressed(p); }
+    @Override public WindowInsets dispatchApplyWindowInsets(WindowInsets i) { i = super.dispatchApplyWindowInsets(i); if (i != WindowInsets.CONSUMED) for (View v : children) v.dispatchApplyWindowInsets(i); return i; }
+    public static int getChildMeasureSpec(int spec, int padding, int size) {
+        int mode = MeasureSpec.getMode(spec), room = Math.max(0, MeasureSpec.getSize(spec) - padding);
+        if (size >= 0) return MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY);
+        if (mode == MeasureSpec.UNSPECIFIED) return MeasureSpec.makeMeasureSpec(room, MeasureSpec.UNSPECIFIED);
+        return MeasureSpec.makeMeasureSpec(room, size == -1 && mode == MeasureSpec.EXACTLY ? MeasureSpec.EXACTLY : MeasureSpec.AT_MOST);
+    }
+    protected void measureChildWithMargins(View v, int w, int usedW, int h, int usedH) {
+        MarginLayoutParams p = (MarginLayoutParams) v.params;
+        v.measure(getChildMeasureSpec(w, getPaddingLeft() + getPaddingRight() + p.leftMargin + p.rightMargin + usedW, p.width), getChildMeasureSpec(h, getPaddingTop() + getPaddingBottom() + p.topMargin + p.bottomMargin + usedH, p.height));
+    }
+    @Override protected void paintContent(java.awt.Graphics2D g, float a) { for (View v : new ArrayList<>(children)) v.paint(g, a); }
+    public boolean onInterceptTouchEvent(MotionEvent e) { return false; }
+    @Override public void requestDisallowInterceptTouchEvent(boolean no) { noIntercept = no; if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(no); }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked(); boolean handled = false, sent = false;
+        if (action == 0) { target = null; noIntercept = false; }
+        boolean taken = action == 0 || target != null ? !noIntercept && onInterceptTouchEvent(e) : true;
+        if (action == 0 && !taken) for (int i = children.size() - 1; i >= 0; i--) { View v = children.get(i); MotionEvent t = shift(e, v);
+            if (v.getVisibility() != VISIBLE || t.getX() < 0 || t.getY() < 0 || t.getX() >= v.getWidth() || t.getY() >= v.getHeight()) continue;
+            if (v.dispatchTouchEvent(t)) { target = v; handled = sent = true; break; } }
+        if (target == null && !sent) handled = super.dispatchTouchEvent(e);
+        else if (!sent) { MotionEvent t = shift(e, target); boolean stop = action == 3 || taken; if (stop) t.setAction(3); View v = target; if (stop) target = null; handled = v.dispatchTouchEvent(t); }
+        if (action == 1 || action == 3) { target = null; noIntercept = false; }
+        return handled;
+    }
+    private MotionEvent shift(MotionEvent e, View v) { MotionEvent t = MotionEvent.obtain(e); t.offsetLocation(-v.getLeft() - v.getTranslationX() + scrollX(), -v.getTop() - v.getTranslationY() + scrollY()); return t; }
+    protected int scrollX() { return 0; } protected int scrollY() { return 0; }
+}
+//// android/view/Window.java
+package android.view;
+public class Window { public void setDecorFitsSystemWindows(boolean b) { sim.Sim.log.add("edge to edge " + !b); } }
+//// android/view/KeyEvent.java
+package android.view;
+public class KeyEvent { public static final int ACTION_DOWN = 0; private final int code; public KeyEvent(int action, int code) { this.code = code; } public int getAction() { return 0; } public int getKeyCode() { return code; } }
+//// android/view/inputmethod/InputMethodManager.java
+package android.view.inputmethod;
+public final class InputMethodManager {
+    public boolean showSoftInput(android.view.View v, int flags) { if (!v.isFocused() || !v.isShown()) return false; sim.Sim.post(this, () -> sim.Sim.setIme(true), 60); return true; }
+    public boolean hideSoftInputFromWindow(android.os.IBinder t, int flags) { sim.Sim.remove(this, null); sim.Sim.post(this, () -> sim.Sim.setIme(false), 0); return true; }
+}
+//// android/view/animation/PathInterpolator.java
+package android.view.animation;
+public class PathInterpolator implements Interpolator { private final float a, b, c, d; public PathInterpolator(float a, float b, float c, float d) { this.a = a; this.b = b; this.c = c; this.d = d; }
+    @Override public float getInterpolation(float x) { float lo = 0, hi = 1, t = x; for (int i = 0; i < 24; i++) { t = (lo + hi) / 2; float u = 1 - t, at = 3 * u * u * t * a + 3 * u * t * t * c + t * t * t; if (at < x) lo = t; else hi = t; } float u = 1 - t; return x >= 1 ? 1 : 3 * u * u * t * b + 3 * u * t * t * d + t * t * t; } }
+//// android/view/animation/Interpolator.java
+package android.view.animation;
+public interface Interpolator extends android.animation.TimeInterpolator { }
+//// android/animation/TimeInterpolator.java
+package android.animation;
+public interface TimeInterpolator { float getInterpolation(float x); }
+//// android/animation/Animator.java
+package android.animation;
+public abstract class Animator { public interface AnimatorListener { void onAnimationStart(Animator a); void onAnimationEnd(Animator a); void onAnimationCancel(Animator a); void onAnimationRepeat(Animator a); }
+    protected final java.util.List<AnimatorListener> listeners = new java.util.ArrayList<>(); public void addListener(AnimatorListener l) { listeners.add(l); } }
+//// android/animation/AnimatorListenerAdapter.java
+package android.animation;
+public abstract class AnimatorListenerAdapter implements Animator.AnimatorListener { public void onAnimationStart(Animator a) { } public void onAnimationEnd(Animator a) { } public void onAnimationCancel(Animator a) { } public void onAnimationRepeat(Animator a) { } }
+//// android/animation/ValueAnimator.java
+package android.animation;
+import sim.Sim;
+public class ValueAnimator extends Animator {
+    public interface AnimatorUpdateListener { void onAnimationUpdate(ValueAnimator a); }
+    private float from, to, value; private long length = 300, start; private TimeInterpolator ease = x -> x; private AnimatorUpdateListener update; private Sim.Frame frame;
+    public static ValueAnimator ofFloat(float... v) { ValueAnimator a = new ValueAnimator(); a.from = v[0]; a.to = v[1]; a.value = v[0]; return a; }
+    public ValueAnimator setDuration(long d) { length = d; return this; } public void setInterpolator(TimeInterpolator t) { ease = t; } public void addUpdateListener(AnimatorUpdateListener l) { update = l; }
+    public Object getAnimatedValue() { return value; } public boolean isRunning() { return frame != null; }
+    private void at(float p) { value = from + (to - from) * ease.getInterpolation(p); if (update != null) update.onAnimationUpdate(this); }
+    public void start() { start = Sim.now; at(0); frame = now -> { float p = Math.min(1, (now - start) / (float) length); at(p); if (p == 1) { stop(); return false; } return true; }; Sim.frames.add(frame); }
+    private void stop() { Sim.frames.remove(frame); frame = null; for (AnimatorListener l : listeners) l.onAnimationEnd(this); }
+    public void end() { if (frame != null) { at(1); stop(); } }
+    public void cancel() { if (frame != null) { for (AnimatorListener l : listeners) l.onAnimationCancel(this); stop(); } }
+}
